@@ -340,7 +340,7 @@ public:
   /// No asm-printer streams are taken here: assembly emission in Luthier is
   /// scheduled by a later PPM-level pass that first patches the
   /// instrumentation logic into the target module of the prototype.
-  Error buildPipeline(PrototypePassManager &PPM) const;
+  Error buildPipeline(PrototypePassManager &PPM, bool VerifyAtEnd) const;
 
   void addIRPasses(PassManagerWrapper &PMW) const;
   void addCodeGenPrepare(PassManagerWrapper &PMW) const;
@@ -596,7 +596,7 @@ AMDGPUCodeGenPassBuilder::AMDGPUCodeGenPassBuilder(
 // Luthier buildPipeline: PPM-level end-to-end instrumentation pipeline.
 //===----------------------------------------------------------------------===//
 
-Error AMDGPUCodeGenPassBuilder::buildPipeline(PrototypePassManager &PPM) const {
+Error AMDGPUCodeGenPassBuilder::buildPipeline(PrototypePassManager &PPM, bool VerifyAtEnd) const {
 
   // Register the Luthier PEI hook up front, so it fires when the base
   // addMachinePasses eventually reaches PrologEpilogInserterPass on the
@@ -690,7 +690,7 @@ Error AMDGPUCodeGenPassBuilder::buildPipeline(PrototypePassManager &PPM) const {
     if (auto Err = addMachinePasses(PMW))
       return std::move(Err);
 
-    if (!Opt.DisableVerify)
+    if (VerifyAtEnd && !Opt.DisableVerify)
       addMachineFunctionPass(MachineVerifierPass(), PMW);
 
     flushFPMsToMPM(PMW);
@@ -1438,7 +1438,8 @@ Error InstrumentationPassBuilder::buildInstrumentationPipeline(
     PatchPCUsagesPass::TargetAddressHostResolverFn PatchPCUsagesHostCallback,
     llvm::OptimizationLevel Level, llvm::CodeGenFileType FileType,
     llvm::CGPassBuilderOption &CGPBO, llvm::raw_pwrite_stream *Out,
-    llvm::PassInstrumentationCallbacks *PIC) {
+    llvm::PassInstrumentationCallbacks *PIC,
+    PrototypePassManager *PostVerification) {
   /// Invoke Pre-code discovery callbacks
   for (auto &CB : PreCodeDiscoveryCallBacks) {
     CB(PPM, Level);
@@ -1515,12 +1516,13 @@ Error InstrumentationPassBuilder::buildInstrumentationPipeline(
   AMDGPUCodeGenPassBuilder CGPB(static_cast<llvm::GCNTargetMachine &>(this->TM),
                                 CGPBO, PIC);
 
-  if (auto Err = CGPB.buildPipeline(PPM)) {
+  if (auto Err = CGPB.buildPipeline(PPM, !PostVerification)) {
     return Err;
   }
 
+  auto &Final = PostVerification ? *PostVerification : PPM;
   // Final target-module patch step.
-  PPM.addPass(TargetModulePatcherPass());
+  Final.addPass(TargetModulePatcherPass());
 
   // Re-establish the kernarg-preload backward-compatibility prologue on the
   // lifted kernels.
@@ -1542,13 +1544,13 @@ Error InstrumentationPassBuilder::buildInstrumentationPipeline(
   // 256 bytes in. The pass no-ops on kernels whose preload was disabled (the
   // patcher zeroes NumKernargPreloadSGPRs and emits manual S_LOAD_DWORDs
   // instead) and on subtargets that don't need the prologue.
-  addTargetModulePass(PPM,
+  addTargetModulePass(Final,
                       llvm::createModuleToFunctionPassAdaptor(
                           llvm::createFunctionToMachineFunctionPassAdaptor(
                               AMDGPUPreloadKernArgPrologPass())));
 
   if (Out)
-    addTargetModulePass(PPM, NewPMAsmPrinter(FileType, *Out, true));
+    addTargetModulePass(Final, NewPMAsmPrinter(FileType, *Out, true));
 
   return Error::success();
 }

@@ -54,6 +54,7 @@
 #include "luthier/Tooling/HsaMemoryAllocationAccessor.h"
 #include "luthier/Tooling/LoadedCodeObjectCache.h"
 #include <llvm/CodeGen/MachineModuleInfo.h>
+#include <llvm/CodeGen/MachineFunctionAnalysis.h>
 #include <llvm/CodeGen/MachinePassManager.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -594,7 +595,9 @@ private:
 
     llvm::CGPassBuilderOption CGPBO = llvm::getCGPassBuilderOption();
 
-    luthier::PrototypePassManager IPPM;
+    // Verify explicitly before patching. The stock MachineVerifierPass calls
+    // report_fatal_error on invalid MIR, which would terminate the HIP host.
+    luthier::PrototypePassManager IPPM, Final;
     LUTHIER_RETURN_ON_ERROR(PB.buildInstrumentationPipeline(
         IPPM,
         // The instrumentation stage: the tool's own payload injection, then any
@@ -607,7 +610,7 @@ private:
             D.preIROptimizationPasses(PPM);
         },
         patchPCUsagesHostCallback, Level, llvm::CodeGenFileType::ObjectFile,
-        CGPBO, &ObjOS, &PIC));
+        CGPBO, &ObjOS, &PIC, &Final));
 
     // ParentPrototypeAnalysis is consumed via getCachedResult, so materialize
     // it for both modules up front, each in its own manager.
@@ -617,6 +620,16 @@ private:
         IP.getTargetModule());
 
     IPPM.run(IP, IPAM);
+    for (auto &F : IP.getInstrumentationModule()) {
+      if (F.isDeclaration())
+        continue;
+      auto &MF = IFAM.getResult<llvm::MachineFunctionAnalysis>(F).getMF();
+      if (!MF.verify(IMFAM, "Luthier payload", &llvm::nulls(),
+                     /*AbortOnError=*/false))
+        return llvm::createStringError("invalid machine code in %s",
+                                       F.getName().str().c_str());
+    }
+    Final.run(IP, IPAM);
 
     return std::make_unique<llvm::SmallVectorMemoryBuffer>(
         std::move(ObjBuf), "luthier.instrumented",

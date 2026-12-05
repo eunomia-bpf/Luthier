@@ -176,7 +176,8 @@ public:
       PatchPCUsagesPass::TargetAddressHostResolverFn PatchPCUsagesHostCallback,
       llvm::OptimizationLevel Level, llvm::CodeGenFileType FileType,
       llvm::CGPassBuilderOption &CGPBO, llvm::raw_pwrite_stream *Out,
-      llvm::PassInstrumentationCallbacks *PIC);
+      llvm::PassInstrumentationCallbacks *PIC,
+      PrototypePassManager *PostVerification = nullptr);
 
   /// Wrap \p Pass so it runs over the target module of the prototype and
   /// append it to \p PPM.
