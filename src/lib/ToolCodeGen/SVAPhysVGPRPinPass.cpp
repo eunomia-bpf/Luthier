@@ -57,8 +57,7 @@ static void pinInjectedPayloadMF(llvm::MachineFunction &MF,
   // Subsequent SGPR-spills in this MF may have added more entries — those
   // are RA-driven spill targets we DON'T want to pin.
   llvm::ArrayRef<llvm::Register> SpillVGPRs = MFInfo->getSGPRSpillVGPRs();
-  if (SpillVGPRs.empty())
-    return;
+
 
   llvm::LLVMContext &Ctx = F.getContext();
 
@@ -84,6 +83,14 @@ static void pinInjectedPayloadMF(llvm::MachineFunction &MF,
   // allocates it first, before any RA-driven spill can advance the
   // counter). Hint it to the load-plan physreg; the WWM regalloc honors
   // the hint when feasible, which by construction it is.
+  if (SpillVGPRs.empty()) {
+    // PEI introduces physical lane accesses after register allocation.
+    // Keep ordinary payload temporaries out of the SVA register even when
+    // there is no spill virtual register to pin.
+    MFInfo->reserveWWMRegister(TargetPhys);
+    MF.getRegInfo().freezeReservedRegs();
+    return;
+  }
   llvm::Register LaneVGPR = SpillVGPRs.front();
   llvm::MachineRegisterInfo &MRI = MF.getRegInfo();
   MRI.setSimpleHint(LaneVGPR, TargetPhys);

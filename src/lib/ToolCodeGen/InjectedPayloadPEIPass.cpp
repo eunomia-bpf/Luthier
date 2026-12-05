@@ -408,13 +408,14 @@ InjectedPayloadPEIPass::run(llvm::MachineFunction &MF,
   /// Declares the SVA VGPR live-in on \p MBB when nothing in this payload
   /// defines it.
   auto declareSVALiveIn = [&](llvm::MachineBasicBlock &MBB) {
-    if (StateValueStorage.requiresLoadAndStoreBeforeUse())
+    if (&MBB == &EntryMBB && StateValueStorage.requiresLoadAndStoreBeforeUse())
       return;
     if (!MBB.isLiveIn(SVAVGPR))
       MBB.addLiveIn(SVAVGPR);
   };
 
-  declareSVALiveIn(EntryMBB);
+  for (auto &Block : MF)
+    declareSVALiveIn(Block);
 
   // If the SVS isn't already a free VGPR, load the SVA into the SVA VGPR.
   if (StateValueStorage.requiresLoadAndStoreBeforeUse()) {
@@ -600,11 +601,6 @@ InjectedPayloadPEIPass::run(llvm::MachineFunction &MF,
   for (llvm::MachineBasicBlock &MBB : MF) {
     if (!MBB.isReturnBlock())
       continue;
-    // A payload with more than one block reaches its returns without ever
-    // defining the SVA VGPR, so those blocks need the same live-in as the
-    // entry; for a single-block payload this is the entry block and the call
-    // is a no-op.
-    declareSVALiveIn(MBB);
     auto FirstTerm = MBB.getFirstTerminator();
     // Reverse order: frame-reg restore, then SVS store. Restore only the
     // physregs we spilled on entry.
